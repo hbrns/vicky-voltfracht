@@ -1,0 +1,22 @@
+{
+  "name": "vicky_voltfracht",
+  "version": "0.1.0",
+  "description": "Reads Voltfracht Discord messages and creates wiki update proposals for manual review against existing wiki docs.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "backfill": "node src/cli/backfill.js",
+    "healthcheck": "node src/llm/healthcheck.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "discord.js": "^14.22.1",
+    "dotenv": "^17.2.2",
+    "zod": "^4.1.8"
+  }
+}

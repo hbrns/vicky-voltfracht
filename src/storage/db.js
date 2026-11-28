@@ -1,0 +1,62 @@
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Open (and create if needed) the SQLite database in WAL mode.
+ * @param {string} sqlitePath
+ */
+export function openDb(sqlitePath) {
+  const abs = path.resolve(sqlitePath);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  const db = new Database(abs);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  migrate(db);
+  return db;
+}
+
+function migrate(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS raw_messages (
+      id TEXT PRIMARY KEY,               -- Discord message snowflake
+      channel_id TEXT NOT NULL,
+      thread_id TEXT,                    -- parent thread/forum id if applicable
+      guild_id TEXT,
+      author_id TEXT NOT NULL,
+      author_username TEXT,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL,       -- epoch ms
+      edited_at INTEGER,                 -- epoch ms of last edit
+      is_bot INTEGER NOT NULL DEFAULT 0,
+      is_dev INTEGER NOT NULL DEFAULT 0, -- authored by GAME_DEV_USER_ID
+      context_json TEXT,                 -- attached preceding/thread context
+      ingested_via TEXT NOT NULL DEFAULT 'live', -- live | backfill
+      created_ts TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_raw_messages_channel ON raw_messages(channel_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS backfill_checkpoints (
+      channel_id TEXT PRIMARY KEY,
+      last_message_id TEXT NOT NULL,     -- snowflake cursor (exclusive "after")
+      updated_ts TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS wiki_proposals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_key TEXT NOT NULL,           -- channel_id + first message id
+      target_page TEXT NOT NULL,
+      target_section TEXT,
+      change_type TEXT NOT NULL CHECK (change_type IN ('add','update','clarify','conflict')),
+      confidence REAL NOT NULL,
+      is_relevant INTEGER NOT NULL DEFAULT 1,
+      summary TEXT NOT NULL,
+      markdown_content TEXT NOT NULL,
+      source_message_ids TEXT NOT NULL,  -- JSON array of snowflakes
+      model TEXT,
+      exported_path TEXT,                -- proposals/*.md once exported
+      created_ts TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_wiki_proposals_batch ON wiki_proposals(batch_key);
+  `);
+}

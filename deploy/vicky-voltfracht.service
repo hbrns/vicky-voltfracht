@@ -1,0 +1,19 @@
+[Unit]
+Description=vicky_voltfracht Discord -> wiki proposal bot
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+WorkingDirectory=/home/user/sources/vicky_voltfracht
+EnvironmentFile=/home/user/sources/vicky_voltfracht/.env
+ExecStart=/usr/bin/node /home/user/sources/vicky_voltfracht/src/index.js
+Restart=on-failure
+RestartSec=10
+# Graceful shutdown: give the sequential LLM queue time to drain
+TimeoutStopSec=60
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
