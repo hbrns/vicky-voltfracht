@@ -49,10 +49,9 @@ Ollama model on an RTX 2070 (8 GB VRAM).
 
 ## Phase 4 — Review workflow and deployment
 
-- Proposals are persisted to SQLite and exported as Zensical Markdown files in
-  `proposals/` using `!!! info "Source Context"`, `!!! tip "Proposed Wiki
-  Entry"`, `!!! warning "Review Notes"` admonitions with 4-space indented
-  bodies. Nothing is auto-published.
+- Proposals are persisted to SQLite and exported as JSON files in
+  `proposals/` (`<timestamp>_<type>_<page>.json`) including `aligned` and
+  `closest_pages` for unaligned proposals. Nothing is auto-published.
 - Humans review proposals (with `source_message_ids` for traceability) and
   apply approved edits manually to `/home/user/sources/voltfracht-wiki/docs`
   in that repo's own workflow.

@@ -50,7 +50,7 @@ async function main() {
   ]);
   const channels = await guild.channels.fetch();
   const targets = [...channels.values()].filter(
-    (ch) => ch.isTextBased?.() && !ch.isThread?.() && (args.channel ? ch.id === args.channel : wanted.has(ch.id)),
+    (ch) => ch && ch.isTextBased?.() && !ch.isThread?.() && (args.channel ? ch.id === args.channel : wanted.has(ch.id)),
   );
 
   if (targets.length === 0) {

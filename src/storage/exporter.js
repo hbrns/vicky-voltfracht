@@ -9,60 +9,32 @@ function slugify(text) {
     .slice(0, 60) || 'proposal';
 }
 
-function indentAdmonition(lines) {
-  return lines.map((l) => (l.length ? `    ${l}` : l)).join('\n');
-}
-
 /**
- * Export a proposal as a human-readable Zensical Markdown file using
- * standard admonitions with 4-space indented bodies. Review-only: files are
- * written to PROPOSALS_DIR, never to the live wiki repo.
+ * Export a proposal as a JSON file. Review-only: files are written to
+ * PROPOSALS_DIR, never to the live wiki repo.
  *
  * @returns {string} the absolute path of the written file
  */
-export function exportProposal(proposalsDir, proposal) {
+export function exportProposalJson(proposalsDir, proposal) {
   mkdirSync(proposalsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `${stamp}_${proposal.changeType}_${slugify(proposal.targetPage)}.md`;
+  const filename = `${stamp}_${proposal.changeType}_${slugify(proposal.targetPage)}.json`;
   const abs = path.resolve(proposalsDir, filename);
-
-  const sourceIds = proposal.sourceMessageIds.join(', ');
-  const reviewNotes = [
-    `Confidence: ${proposal.confidence.toFixed(2)}`,
-    `Change type: ${proposal.changeType}`,
-    proposal.isRelevant
-      ? 'Relevance: classified as relevant by the LLM (verify manually).'
-      : 'Relevance: classified as NOT relevant (kept for audit only).',
-  ];
-
-  const md = `# Wiki Proposal: ${proposal.targetPage}
-
-!!! info "Source Context"
-${indentAdmonition([
-  `Source message IDs: ${sourceIds}`,
-  `Batch: ${proposal.batchKey}`,
-  `Generated: ${new Date().toISOString()}`,
-  proposal.model ? `Model: ${proposal.model}` : 'Model: unknown',
-])}
-
-!!! tip "Proposed Wiki Entry"
-${indentAdmonition([
-  `Target page: \`${proposal.targetPage}\``,
-  proposal.targetSection ? `Target section: ${proposal.targetSection}` : 'Target section: (new page)',
-  '',
-  '```markdown',
-  ...proposal.markdownContent.split('\n'),
-  '```',
-])}
-
-!!! warning "Review Notes"
-${indentAdmonition([
-  ...reviewNotes,
-  '',
-  proposal.summary,
-])}
-`;
-
-  writeFileSync(abs, md, 'utf8');
+  const json = {
+    batch_key: proposal.batchKey,
+    is_relevant: proposal.isRelevant,
+    target_page: proposal.targetPage,
+    target_section: proposal.targetSection ?? null,
+    change_type: proposal.changeType,
+    confidence: proposal.confidence,
+    aligned: proposal.aligned !== false,
+    closest_pages: proposal.closestPages ?? [],
+    summary: proposal.summary,
+    markdown_content: proposal.markdownContent,
+    source_message_ids: proposal.sourceMessageIds,
+    model: proposal.model ?? null,
+    generated: new Date().toISOString(),
+  };
+  writeFileSync(abs, JSON.stringify(json, null, 2) + '\n', 'utf8');
   return abs;
 }

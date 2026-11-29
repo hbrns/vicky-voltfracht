@@ -55,8 +55,21 @@ function migrate(db) {
       source_message_ids TEXT NOT NULL,  -- JSON array of snowflakes
       model TEXT,
       exported_path TEXT,                -- proposals/*.md once exported
+      aligned INTEGER NOT NULL DEFAULT 1, -- 1 = target_page is an existing wiki page
+      closest_pages TEXT,                -- JSON array of {path,title,score} nearest existing pages
       created_ts TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_wiki_proposals_batch ON wiki_proposals(batch_key);
   `);
+  // existing databases: add columns if missing
+  for (const col of [
+    'ALTER TABLE wiki_proposals ADD COLUMN aligned INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE wiki_proposals ADD COLUMN closest_pages TEXT',
+  ]) {
+    try {
+      db.exec(col);
+    } catch {
+      /* column already exists */
+    }
+  }
 }

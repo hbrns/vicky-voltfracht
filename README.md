@@ -2,8 +2,8 @@
 
 Discord bot that reads Voltfracht community messages and drafts **wiki update
 proposals for manual review** against the published wiki docs. It never writes
-to the live wiki — proposals are stored in SQLite and exported as Zensical
-Markdown files under `proposals/`.
+to the live wiki — proposals are stored in SQLite and exported as JSON
+files under `proposals/`.
 
 ## Architecture
 
@@ -17,7 +17,7 @@ Discord Gateway ──► router ──► batcher ──► sequential LLM queu
                                           /home/user/sources/voltfracht-wiki/docs
                                                   │
                                                   ▼
-                                          proposals/*.md (Zensical, human review)
+                                          proposals/*.json (human review)
 ```
 
 ## Rocky Linux setup
@@ -87,8 +87,9 @@ The unit starts after `network-online.target` and `ollama.service`, and sends
 
 ## Review workflow
 
-1. The bot exports each proposal to `proposals/<timestamp>_<type>_<page>.md`
-   using Zensical admonitions (`!!! info`, `!!! tip`, `!!! warning`).
+1. The bot exports each proposal to `proposals/<timestamp>_<type>_<page>.json`
+   with all fields (`target_page`, `change_type`, `confidence`, `aligned`,
+   `closest_pages`, `markdown_content`, `source_message_ids`, …).
 2. A human reviews the proposal and the source message IDs.
 3. Approved content is applied **manually** to
    `/home/user/sources/voltfracht-wiki/docs` in that repo's own workflow.

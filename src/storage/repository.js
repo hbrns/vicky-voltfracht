@@ -15,9 +15,9 @@ export class Repository {
         edited_at = excluded.edited_at,
         context_json = COALESCE(excluded.context_json, raw_messages.context_json)
     `);
-    this.getMessage = db.prepare('SELECT * FROM raw_messages WHERE id = ?');
-    this.getCheckpoint = db.prepare('SELECT last_message_id FROM backfill_checkpoints WHERE channel_id = ?');
-    this.setCheckpoint = db.prepare(`
+    this.stmtGetMessage = db.prepare('SELECT * FROM raw_messages WHERE id = ?');
+    this.stmtGetCheckpoint = db.prepare('SELECT last_message_id FROM backfill_checkpoints WHERE channel_id = ?');
+    this.stmtSetCheckpoint = db.prepare(`
       INSERT INTO backfill_checkpoints (channel_id, last_message_id, updated_ts)
       VALUES (?, ?, datetime('now'))
       ON CONFLICT(channel_id) DO UPDATE SET
@@ -27,10 +27,10 @@ export class Repository {
     this.insertProposal = db.prepare(`
       INSERT INTO wiki_proposals
         (batch_key, target_page, target_section, change_type, confidence, is_relevant,
-         summary, markdown_content, source_message_ids, model, exported_path)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         summary, markdown_content, source_message_ids, model, exported_path, aligned, closest_pages)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    this.markExported = db.prepare('UPDATE wiki_proposals SET exported_path = ? WHERE id = ?');
+    this.stmtMarkExported = db.prepare('UPDATE wiki_proposals SET exported_path = ? WHERE id = ?');
     this.listProposals = db.prepare('SELECT * FROM wiki_proposals ORDER BY id DESC');
   }
 
@@ -53,11 +53,11 @@ export class Repository {
   }
 
   getCheckpoint(channelId) {
-    return this.getCheckpoint.get(channelId)?.last_message_id ?? null;
+    return this.stmtGetCheckpoint.get(channelId)?.last_message_id ?? null;
   }
 
   setCheckpoint(channelId, lastMessageId) {
-    this.setCheckpoint.run(channelId, lastMessageId);
+    this.stmtSetCheckpoint.run(channelId, lastMessageId);
   }
 
   saveProposal(proposal) {
@@ -73,11 +73,13 @@ export class Repository {
       JSON.stringify(proposal.sourceMessageIds),
       proposal.model ?? null,
       proposal.exportedPath ?? null,
+      proposal.aligned === false ? 0 : 1,
+      proposal.closestPages ? JSON.stringify(proposal.closestPages) : null,
     );
     return Number(info.lastInsertRowid);
   }
 
   markExported(id, exportedPath) {
-    this.markExported.run(exportedPath, id);
+    this.stmtMarkExported.run(exportedPath, id);
   }
 }

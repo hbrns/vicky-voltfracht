@@ -32,9 +32,11 @@ export async function fetchHistory(channel, startAfter, onMessage) {
   for (;;) {
     const page = await channel.messages.fetch({ limit: BATCH_SIZE, after });
     if (page.size === 0) break;
-    const sorted = [...page.values()].sort(
-      (a, b) => BigInt(a.id) - BigInt(b.id) || a.createdTimestamp - b.createdTimestamp,
-    );
+    const sorted = [...page.values()].sort((a, b) => {
+      const diff = BigInt(a.id) - BigInt(b.id);
+      if (diff !== 0n) return diff < 0n ? -1 : 1;
+      return a.createdTimestamp - b.createdTimestamp;
+    });
     for (const msg of sorted) {
       onMessage(msg);
       if (!newest || BigInt(msg.id) > BigInt(newest)) newest = msg.id;

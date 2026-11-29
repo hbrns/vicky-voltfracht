@@ -32,6 +32,20 @@ export const proposalSchema = z.object({
     .array(z.string())
     .min(1)
     .describe('Discord snowflake IDs of the source messages.'),
+  aligned: z
+    .boolean()
+    .optional()
+    .describe('True if target_page is an existing wiki page; false if it is a proposed new path.'),
+  closest_pages: z
+    .array(
+      z.object({
+        path: z.string(),
+        title: z.string(),
+        score: z.number(),
+      }),
+    )
+    .optional()
+    .describe('Existing wiki pages most relevant to this batch (computed locally, not by the model).'),
 });
 
 /** JSON Schema handed to Ollama's native structured-output `format` param. */
@@ -57,6 +71,11 @@ export const proposalJsonSchema = {
     summary: { type: 'string' },
     markdown_content: { type: 'string' },
     source_message_ids: { type: 'array', items: { type: 'string' }, minItems: 1 },
+    aligned: { type: 'boolean' },
+    closest_pages: {
+      type: 'array',
+      items: { type: 'object', properties: { path: { type: 'string' }, title: { type: 'string' }, score: { type: 'number' } }, required: ['path', 'title', 'score'] },
+    },
   },
 };
 
@@ -77,8 +96,12 @@ contain facts worth documenting in the community wiki, and if so, propose a wiki
 RULES:
 - The wiki docs are READ-ONLY reference. Never claim to have edited them; you only propose.
 - Set is_relevant=false for casual banter, jokes, or facts already covered by the excerpts below.
-- Prefer target_page values from the existing pages list when possible; only propose a new
-  .md path when no existing page fits.
+- Prefer target_page = EXACTLY one of the existing page paths listed below (copy it verbatim).
+  Only if no existing page fits may you propose a NEW path, and it MUST start with "en/" or
+  "de/", use lowercase hyphenated file names, and end in ".md" (e.g. "de/mechanics/new-topic.md").
+  Never invent paths outside en/ or de/, never use spaces or underscores in file names.
+  Proposals whose target_page is not an existing page are still accepted, but flagged as
+  unaligned (aligned=false) so reviewers can decide where the new page belongs.
 - change_type "conflict" means the message contradicts what the wiki currently documents.
 - Keep markdown_content concise, factual and in the wiki's existing style.
 - Always include the Discord message IDs you used in source_message_ids.
@@ -107,16 +130,50 @@ ${lines.join('\n')}${contextBlock}`;
 
 /**
  * Run one batch through the LLM and validate the response with zod.
+ * Retries once with the validation error fed back if the model's JSON
+ * violates the schema (e.g. target_page missing the .md suffix).
  * @returns {Promise<z.infer<typeof proposalSchema>>}
  */
 export async function generateProposal(ollama, { batch, contextMessages, wikiMatches, knownPaths }) {
-  const raw = await ollama.chatJson({
-    system: buildSystemPrompt({ wikiMatches, knownPaths }),
-    user: buildUserPrompt(batch, contextMessages),
-    format: proposalJsonSchema,
-  });
-  const json = JSON.parse(extractJson(raw));
-  return proposalSchema.parse(json);
+  const system = buildSystemPrompt({ wikiMatches, knownPaths });
+  let user = buildUserPrompt(batch, contextMessages);
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const raw = await ollama.chatJson({ system, user, format: proposalJsonSchema });
+      const json = JSON.parse(extractJson(raw));
+      // Coerce common model mistakes BEFORE zod validation so a missing .md
+      // suffix doesn't fail the whole proposal.
+      if (typeof json.target_page === 'string') {
+        json.target_page = normalizeTargetPage(json.target_page);
+        if (!json.target_page.endsWith('.md')) json.target_page += '.md';
+      }
+      const parsed = proposalSchema.parse(json);
+      parsed.target_page = normalizeTargetPage(parsed.target_page);
+      // Propose anyway even if the path is not an existing page — flag it as
+      // unaligned and make sure the proposed path follows the repo convention.
+      parsed.aligned = knownPaths.includes(parsed.target_page);
+      if (!parsed.aligned && !/^(en|de)\//.test(parsed.target_page)) {
+        parsed.target_page = `de/${parsed.target_page}`;
+      }
+      if (!parsed.target_page.endsWith('.md')) parsed.target_page += '.md';
+      // attach the locally computed closest existing pages so reviewers can
+      // decide "merge into existing page" vs. "create the proposed new page"
+      parsed.closest_pages = wikiMatches.map((m) => ({ path: m.relPath, title: m.title, score: m.score }));
+      return parsed;
+    } catch (err) {
+      lastError = err;
+      user += `\n\nYour previous response failed validation: ${err.message}. ` +
+        'Return strict JSON that exactly matches the required schema. target_page must be an ' +
+        'existing page path from the list (verbatim) or a new "en/..." / "de/..." .md path.';
+    }
+  }
+  throw lastError;
+}
+
+/** Normalize common model mistakes: leading docs/, spaces/underscores, case. */
+function normalizeTargetPage(p) {
+  return p.trim().replace(/^docs\//i, '').replace(/[\s_]+/g, '-').toLowerCase();
 }
 
 function extractJson(text) {

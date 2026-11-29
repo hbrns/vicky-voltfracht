@@ -19,11 +19,18 @@ export class Router {
    * the parent channel id, otherwise the channel itself.
    */
   resolveChannelId(channel) {
-    return channel?.parentId ?? channel?.id ?? null;
+    if (!channel) return null;
+    // Threads/forum posts inherit routing from their parent channel. For a
+    // regular text channel, parentId is the category id — NOT a routing
+    // parent — so only threads resolve via parentId.
+    return channel.isThread?.() ? channel.parentId : channel.id;
   }
 
   /**
    * Decide whether a message should be captured, and why.
+   * Rules (from .env): DIRECT_WIKI_CHANNELS capture all non-bot messages;
+   * DEV_FILTERED_CHANNELS capture only GAME_DEV_USER_ID messages (those also
+   * get enriched context downstream).
    * @returns {{ capture: boolean, reason: string, isDev: boolean }}
    */
   route(message) {
