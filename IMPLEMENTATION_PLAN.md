@@ -2,7 +2,7 @@
 
 Goal: a Discord bot that turns Voltfracht community messages into **review-only**
 wiki update proposals, matched against the read-only published wiki at
-`/home/user/sources/voltfracht-wiki/docs`, with all inference done by a local
+`../voltfracht-wiki/docs`, with all inference done by a local
 Ollama model on an RTX 2070 (8 GB VRAM).
 
 ## Phase 1 — Environment, storage, ingestion
@@ -53,7 +53,7 @@ Ollama model on an RTX 2070 (8 GB VRAM).
   `proposals/` (`<timestamp>_<type>_<page>.json`) including `aligned` and
   `closest_pages` for unaligned proposals. Nothing is auto-published.
 - Humans review proposals (with `source_message_ids` for traceability) and
-  apply approved edits manually to `/home/user/sources/voltfracht-wiki/docs`
+  apply approved edits manually to `../voltfracht-wiki/docs`
   in that repo's own workflow.
 - Deployment via `deploy/vicky-voltfracht.service` (Rocky Linux systemd unit,
   `After=network-online.target ollama.service`), with graceful

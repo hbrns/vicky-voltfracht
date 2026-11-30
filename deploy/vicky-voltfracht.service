@@ -5,13 +5,16 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=user
-WorkingDirectory=/home/user/sources/vicky_voltfracht
-EnvironmentFile=/home/user/.env.discord
+# NOTE: adjust User, WorkingDirectory, EnvironmentFile and the app path in
+# ExecStart to your host, e.g. install to /opt/vicky-voltfracht and keep the
+# secrets in /etc/vicky-voltfracht/env (never commit them).
+User=vicky
+WorkingDirectory=/opt/vicky-voltfracht
+EnvironmentFile=/etc/vicky-voltfracht/env
 # NOTE: adjust the node path to your install, e.g.
 #   /home/user/.nvm/versions/node/v26.13.1/bin/node  (nvm)
 # /usr/bin/env resolves node from the service's PATH.
-ExecStart=/usr/bin/env node /home/user/sources/vicky_voltfracht/src/index.js
+ExecStart=/usr/bin/env node /opt/vicky-voltfracht/src/index.js
 Restart=on-failure
 RestartSec=10
 # Graceful shutdown: give the sequential LLM queue time to drain

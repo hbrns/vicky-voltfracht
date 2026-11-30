@@ -14,7 +14,7 @@ Discord Gateway ──► router ──► batcher ──► sequential LLM queu
                    SQLite      SQLite      wiki docs index (read-only)
                    (raw msgs)  (proposals)        │
                                                   ▼
-                                          /home/user/sources/voltfracht-wiki/docs
+                                          ../voltfracht-wiki/docs
                                                   │
                                                   ▼
                                           proposals/*.json (human review)
@@ -31,8 +31,8 @@ sudo systemctl enable --now ollama
 ollama pull qwen3:8b             # alternatives: llama3.1:8b, mistral:7b
 
 # 3. Verify read access to the published wiki docs (read-only reference)
-ls /home/user/sources/voltfracht-wiki/docs
-test -r /home/user/sources/voltfracht-wiki/docs && echo OK
+ls ../voltfracht-wiki/docs
+test -r ../voltfracht-wiki/docs && echo OK
 
 # 4. Configure and install dependencies
 cd ~/sources/vicky_voltfracht
@@ -68,7 +68,7 @@ See `.env.example` for all variables. Notable ones:
 | `GAME_DEV_USER_ID` / `GAME_DEV_USERNAME` | `sgio.app` | dev author filter |
 | `CONTEXT_MESSAGES_BEFORE` | `3` | preceding messages attached for dev posts |
 | `BATCH_WINDOW_MINUTES` | `7` | burst grouping window |
-| `WIKI_DOCS_DIR` | `/home/user/sources/voltfracht-wiki/docs` | read-only wiki reference |
+| `WIKI_DOCS_DIR` | `../voltfracht-wiki/docs` | read-only wiki reference |
 | `OLLAMA_MODEL` | `qwen3:8b` | local model (Q4_K_M, ~5.2 GB VRAM) |
 | `OLLAMA_NUM_CTX` | `4096` | KV cache budget for 8 GB VRAM |
 | `SQLITE_PATH` / `PROPOSALS_DIR` | `./data/vicky.db` / `./proposals` | storage |
@@ -101,4 +101,4 @@ The unit starts after `network-online.target` and `ollama.service`, and sends
    npm run review -- prune            # removes old files, never open ones
    ```
 3. Approved content is applied **manually** to
-   `/home/user/sources/voltfracht-wiki/docs` in that repo's own workflow.
+   `../voltfracht-wiki/docs` in that repo's own workflow.

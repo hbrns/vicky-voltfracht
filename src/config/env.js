@@ -22,7 +22,7 @@ const envSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'BACKFILL_START_DATE must be YYYY-MM-DD')
     .default('2026-01-01'),
-  WIKI_DOCS_DIR: z.string().default('/home/user/sources/voltfracht-wiki/docs'),
+  WIKI_DOCS_DIR: z.string().default('../voltfracht-wiki/docs'),
   OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
   OLLAMA_MODEL: z.string().default('qwen3:8b'),
   OLLAMA_NUM_CTX: z.coerce.number().int().min(512).max(32768).default(4096),
