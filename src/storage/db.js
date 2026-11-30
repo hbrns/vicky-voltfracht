@@ -12,6 +12,7 @@ export function openDb(sqlitePath) {
   const db = new Database(abs);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
   migrate(db);
   return db;
 }
@@ -57,14 +58,21 @@ function migrate(db) {
       exported_path TEXT,                -- proposals/*.md once exported
       aligned INTEGER NOT NULL DEFAULT 1, -- 1 = target_page is an existing wiki page
       closest_pages TEXT,                -- JSON array of {path,title,score} nearest existing pages
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','applied','rejected')),
+      reviewed_at TEXT,                  -- when status left 'open'
+      reviewer_note TEXT,                -- free-text note from the reviewer
       created_ts TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_wiki_proposals_batch ON wiki_proposals(batch_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_wiki_proposals_batch_unique ON wiki_proposals(batch_key);
   `);
   // existing databases: add columns if missing
   for (const col of [
     'ALTER TABLE wiki_proposals ADD COLUMN aligned INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE wiki_proposals ADD COLUMN closest_pages TEXT',
+    "ALTER TABLE wiki_proposals ADD COLUMN status TEXT NOT NULL DEFAULT 'open'",
+    'ALTER TABLE wiki_proposals ADD COLUMN reviewed_at TEXT',
+    'ALTER TABLE wiki_proposals ADD COLUMN reviewer_note TEXT',
   ]) {
     try {
       db.exec(col);

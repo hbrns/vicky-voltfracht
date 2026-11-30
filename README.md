@@ -87,9 +87,18 @@ The unit starts after `network-online.target` and `ollama.service`, and sends
 
 ## Review workflow
 
-1. The bot exports each proposal to `proposals/<timestamp>_<type>_<page>.json`
-   with all fields (`target_page`, `change_type`, `confidence`, `aligned`,
-   `closest_pages`, `markdown_content`, `source_message_ids`, …).
-2. A human reviews the proposal and the source message IDs.
+1. The bot stores each proposal in SQLite (`wiki_proposals`) with all fields
+   (`target_page`, `change_type`, `confidence`, `aligned`, `closest_pages`,
+   `markdown_content`, `source_message_ids`, `status`, …). The DB is the
+   source of truth. Optionally it also writes `proposals/*.json` artifacts
+   when `EXPORT_PROPOSAL_FILES=true` (default: off).
+2. A human reviews proposals in the DB and tracks status via the CLI:
+   ```bash
+   npm run review -- list --status open
+   npm run review -- apply 42 --note "merged into changelog"
+   npm run review -- reject 43 --note "already documented"
+   npm run review -- reopen 42
+   npm run review -- prune            # removes old files, never open ones
+   ```
 3. Approved content is applied **manually** to
    `/home/user/sources/voltfracht-wiki/docs` in that repo's own workflow.

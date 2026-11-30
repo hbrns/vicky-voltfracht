@@ -102,6 +102,8 @@ RULES:
   Never invent paths outside en/ or de/, never use spaces or underscores in file names.
   Proposals whose target_page is not an existing page are still accepted, but flagged as
   unaligned (aligned=false) so reviewers can decide where the new page belongs.
+- Match the target_page language to the message language: German content -> "de/...",
+  English content -> "en/...". Prefer the same language tree as the closest existing page.
 - change_type "conflict" means the message contradicts what the wiki currently documents.
 - Keep markdown_content concise, factual and in the wiki's existing style.
 - Always include the Discord message IDs you used in source_message_ids.
@@ -149,6 +151,15 @@ export async function generateProposal(ollama, { batch, contextMessages, wikiMat
         if (!json.target_page.endsWith('.md')) json.target_page += '.md';
       }
       const parsed = proposalSchema.parse(json);
+      // Guard against degenerate paths like "de/.md" (empty basename): for
+      // relevant proposals this triggers the retry; for irrelevant ones a
+      // placeholder is fine since target_page is not acted upon.
+      if (/^(en|de)?\/?\.md$/.test(parsed.target_page)) {
+        if (parsed.is_relevant) {
+          throw new Error('target_page has an empty file name; propose a real page path');
+        }
+        parsed.target_page = 'de/index.md';
+      }
       parsed.target_page = normalizeTargetPage(parsed.target_page);
       // Propose anyway even if the path is not an existing page — flag it as
       // unaligned and make sure the proposed path follows the repo convention.

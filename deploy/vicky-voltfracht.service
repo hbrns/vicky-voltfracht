@@ -8,7 +8,10 @@ Type=simple
 User=user
 WorkingDirectory=/home/user/sources/vicky_voltfracht
 EnvironmentFile=/home/user/.env.discord
-ExecStart=/usr/bin/node /home/user/sources/vicky_voltfracht/src/index.js
+# NOTE: adjust the node path to your install, e.g.
+#   /home/user/.nvm/versions/node/v26.13.1/bin/node  (nvm)
+# /usr/bin/env resolves node from the service's PATH.
+ExecStart=/usr/bin/env node /home/user/sources/vicky_voltfracht/src/index.js
 Restart=on-failure
 RestartSec=10
 # Graceful shutdown: give the sequential LLM queue time to drain

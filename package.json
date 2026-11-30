@@ -11,7 +11,9 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "backfill": "node src/cli/backfill.js",
-    "healthcheck": "node src/llm/healthcheck.js"
+    "healthcheck": "node src/llm/healthcheck.js",
+    "review": "node src/cli/review.js",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",

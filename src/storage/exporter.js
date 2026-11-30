@@ -1,5 +1,31 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, unlinkSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+
+/** Keep at most this many proposal files; oldest are pruned. */
+const MAX_PROPOSAL_FILES = 1000;
+
+/**
+ * Prune oldest proposal .json files beyond maxFiles, never touching files
+ * protected by isProtected (e.g. proposals whose DB row is still 'open').
+ * @returns {number} files removed
+ */
+export function pruneProposals(proposalsDir, { maxFiles = MAX_PROPOSAL_FILES, isProtected = () => false } = {}) {
+  const files = readdirSync(proposalsDir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ abs: path.join(proposalsDir, f), mtime: statSync(path.join(proposalsDir, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime);
+  let removed = 0;
+  for (const { abs } of files.slice(maxFiles)) {
+    if (isProtected(abs)) continue;
+    try {
+      unlinkSync(abs);
+      removed++;
+    } catch {
+      /* best effort */
+    }
+  }
+  return removed;
+}
 
 function slugify(text) {
   return text

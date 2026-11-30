@@ -8,7 +8,7 @@ import { SequentialQueue } from './llm/queue.js';
 import { generateProposal } from './llm/proposalGenerator.js';
 import { openDb } from './storage/db.js';
 import { Repository } from './storage/repository.js';
-import { exportProposalJson } from './storage/exporter.js';
+import { exportProposalJson, pruneProposals } from './storage/exporter.js';
 
 /**
  * Live listener: MessageCreate / MessageUpdate on the Discord Gateway.
@@ -32,6 +32,11 @@ async function main() {
   await docsIndex.scan();
   console.log(`[wiki] indexed ${docsIndex.pages.length} pages from ${config.WIKI_DOCS_DIR}`);
 
+  // Prune old reviewed proposal files at startup; open proposals are protected.
+  const openPaths = repo.openExportedPaths();
+  const pruned = pruneProposals(config.PROPOSALS_DIR, { isProtected: (abs) => openPaths.has(abs) });
+  if (pruned > 0) console.log(`[storage] pruned ${pruned} reviewed proposal file(s)`);
+
   const client = createDiscordClient();
 
   // Burst grouping: consecutive same-author messages in the same channel/thread
@@ -41,7 +46,10 @@ async function main() {
 
   function enqueueProposal(batch, contextJson) {
     const contextMessages = contextJson ? JSON.parse(contextJson) : [];
+    const batchKey = `${batch[0].channelId}:${batch[0].id}`;
+    if (repo.hasProposal(batchKey)) return; // idempotent: skip re-proposing a batch
     queue.enqueue(async () => {
+      try {
       const text = batch.map((m) => m.content).join('\n');
       const wikiMatches = docsIndex.match(text, 5);
       const { wikiMatches: fitted } = batcher.fitBudget(batch, wikiMatches);
@@ -52,7 +60,7 @@ async function main() {
         knownPaths: docsIndex.listPaths(),
       });
       const id = repo.saveProposal({
-        batchKey: `${batch[0].channelId}:${batch[0].id}`,
+        batchKey,
         targetPage: proposal.target_page,
         targetSection: proposal.target_section,
         changeType: proposal.change_type,
@@ -65,24 +73,30 @@ async function main() {
         aligned: proposal.aligned,
         closestPages: proposal.closest_pages,
       });
-      const exportedPath = exportProposalJson(config.PROPOSALS_DIR, {
-        ...proposal,
-        targetPage: proposal.target_page,
-        targetSection: proposal.target_section,
-        changeType: proposal.change_type,
-        markdownContent: proposal.markdown_content,
-        sourceMessageIds: proposal.source_message_ids,
-        batchKey: `${batch[0].channelId}:${batch[0].id}`,
-        isRelevant: proposal.is_relevant,
-        model: config.OLLAMA_MODEL,
-        aligned: proposal.aligned,
-        closestPages: proposal.closest_pages,
-      });
-      repo.markExported(id, exportedPath);
+      let exportedPath = null;
+      if (config.EXPORT_PROPOSAL_FILES) {
+        exportedPath = exportProposalJson(config.PROPOSALS_DIR, {
+          ...proposal,
+          targetPage: proposal.target_page,
+          targetSection: proposal.target_section,
+          changeType: proposal.change_type,
+          markdownContent: proposal.markdown_content,
+          sourceMessageIds: proposal.source_message_ids,
+          batchKey,
+          isRelevant: proposal.is_relevant,
+          model: config.OLLAMA_MODEL,
+          aligned: proposal.aligned,
+          closestPages: proposal.closest_pages,
+        });
+        repo.markExported(id, exportedPath);
+      }
       console.log(
         `[proposal #${id}] ${proposal.change_type} -> ${proposal.target_page} ` +
-          `(relevant=${proposal.is_relevant}, conf=${proposal.confidence.toFixed(2)}) -> ${exportedPath}`,
+          `(relevant=${proposal.is_relevant}, conf=${proposal.confidence.toFixed(2)})${exportedPath ? ' -> ' + exportedPath : ''}`,
       );
+      } catch (err) {
+        console.error(`[proposal error] batch ${batchKey}: ${err.message}`);
+      }
     });
   }
 
@@ -130,11 +144,35 @@ async function main() {
       enqueueProposal(entry.msgs, entry.contextJson);
       pending.set(key, { msgs: [msg], contextJson });
     } else {
-      entry.msgs.push(msg);
+      // edits replace the buffered message instead of duplicating it
+      const existingIdx = entry.msgs.findIndex((m) => m.id === msg.id);
+      if (existingIdx >= 0) entry.msgs[existingIdx] = msg;
+      else entry.msgs.push(msg);
       if (contextJson) entry.contextJson = contextJson;
       pending.set(key, entry);
     }
   }
+
+  // Sweep expired burst windows so a trailing message isn't stuck until the
+  // next message or shutdown.
+  const sweeper = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of pending) {
+      const last = entry.msgs[entry.msgs.length - 1];
+      if (last && now - last.createdAt > windowMs) {
+        pending.delete(key);
+        enqueueProposal(entry.msgs, entry.contextJson);
+      }
+    }
+  }, 30_000);
+  sweeper.unref();
+
+  // Re-scan the wiki docs periodically so wiki edits are picked up without restart.
+  const rescanner = setInterval(async () => {
+    await docsIndex.scan();
+    console.log(`[wiki] re-indexed ${docsIndex.pages.length} pages`);
+  }, 5 * 60_000);
+  rescanner.unref();
 
   client.once('clientReady', () => {
     console.log(`[discord] logged in as ${client.user.tag}`);
@@ -142,13 +180,15 @@ async function main() {
   client.on('messageCreate', (m) => handleMessage(m, 'live'));
   client.on('messageUpdate', (oldM, newM) => {
     // Edits may change facts: re-evaluate the full message.
-    if (newM?.author && !newM.author.bot) handleMessage(newM, 'live');
+    if (newM?.author && !newM.author.bot) handleMessage(newM, 'update');
   });
 
   await client.login(config.DISCORD_TOKEN);
 
   const shutdown = async (signal) => {
     console.log(`\n[shutdown] received ${signal}, flushing pending batches...`);
+    clearInterval(sweeper);
+    clearInterval(rescanner);
     for (const entry of pending.values()) enqueueProposal(entry.msgs, entry.contextJson);
     pending.clear();
     await queue.drain().catch(() => {});

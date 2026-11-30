@@ -31,6 +31,16 @@ export class Repository {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.stmtMarkExported = db.prepare('UPDATE wiki_proposals SET exported_path = ? WHERE id = ?');
+    this.stmtHasProposal = db.prepare('SELECT 1 FROM wiki_proposals WHERE batch_key = ? LIMIT 1');
+    this.stmtSetStatus = db.prepare(
+      "UPDATE wiki_proposals SET status = ?, reviewed_at = datetime('now'), reviewer_note = ? WHERE id = ?",
+    );
+    this.stmtListProposals = db.prepare(
+      'SELECT id, batch_key, target_page, change_type, confidence, is_relevant, aligned, status, reviewed_at, exported_path, created_ts FROM wiki_proposals ORDER BY id DESC',
+    );
+    this.stmtOpenPaths = db.prepare(
+      "SELECT exported_path FROM wiki_proposals WHERE status = 'open' AND exported_path IS NOT NULL",
+    );
     this.listProposals = db.prepare('SELECT * FROM wiki_proposals ORDER BY id DESC');
   }
 
@@ -60,6 +70,10 @@ export class Repository {
     this.stmtSetCheckpoint.run(channelId, lastMessageId);
   }
 
+  hasProposal(batchKey) {
+    return Boolean(this.stmtHasProposal.get(batchKey));
+  }
+
   saveProposal(proposal) {
     const info = this.insertProposal.run(
       proposal.batchKey,
@@ -81,5 +95,22 @@ export class Repository {
 
   markExported(id, exportedPath) {
     this.stmtMarkExported.run(exportedPath, id);
+  }
+
+  setProposalStatus(id, status, note = null) {
+    if (!['open', 'applied', 'rejected'].includes(status)) {
+      throw new Error(`invalid status "${status}" (open|applied|rejected)`);
+    }
+    const info = this.stmtSetStatus.run(status, note, id);
+    return info.changes > 0;
+  }
+
+  listProposals(status = null) {
+    const rows = this.stmtListProposals.all();
+    return status ? rows.filter((r) => r.status === status) : rows;
+  }
+
+  openExportedPaths() {
+    return new Set(this.stmtOpenPaths.all().map((r) => r.exported_path));
   }
 }

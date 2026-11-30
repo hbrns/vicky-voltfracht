@@ -28,6 +28,12 @@ const envSchema = z.object({
   OLLAMA_NUM_CTX: z.coerce.number().int().min(512).max(32768).default(4096),
   SQLITE_PATH: z.string().default('./data/vicky.db'),
   PROPOSALS_DIR: z.string().default('./proposals'),
+  // JSON proposal artifacts are optional (off by default); the SQLite DB is
+  // the source of truth for review state.
+  EXPORT_PROPOSAL_FILES: z
+    .string()
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
 });
 
 let cached = null;
