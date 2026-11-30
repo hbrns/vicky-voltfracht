@@ -41,7 +41,7 @@ export class Repository {
     this.stmtOpenPaths = db.prepare(
       "SELECT exported_path FROM wiki_proposals WHERE status = 'open' AND exported_path IS NOT NULL",
     );
-    this.listProposals = db.prepare('SELECT * FROM wiki_proposals ORDER BY id DESC');
+    this.stmtListAllProposals = db.prepare('SELECT * FROM wiki_proposals ORDER BY id DESC');
   }
 
   saveMessage(msg) {
