@@ -106,7 +106,8 @@ RULES:
   English content -> "en/...". Prefer the same language tree as the closest existing page.
 - change_type "conflict" means the message contradicts what the wiki currently documents.
 - Keep markdown_content concise, factual and in the wiki's existing style.
-- Always include the Discord message IDs you used in source_message_ids.
+- Always include the Discord message IDs you used in source_message_ids — copy the
+  id= snowflake values from the batch verbatim (never the timestamp).
 
 EXISTING WIKI PAGES (paths):
 ${knownPaths.join('\n')}
@@ -117,11 +118,11 @@ ${contextBlock}`;
 
 export function buildUserPrompt(batch, contextMessages = []) {
   const lines = batch.map(
-    (m) => `[${new Date(m.createdAt).toISOString()}] ${m.authorUsername} (${m.id}): ${m.content}`,
+    (m) => `[id=${m.id} ts=${new Date(m.createdAt).toISOString()}] ${m.authorUsername}: ${m.content}`,
   );
   const contextBlock = contextMessages.length
     ? `\n\nCONVERSATION CONTEXT (preceding messages):\n${contextMessages
-        .map((c) => `[${new Date(c.createdAt).toISOString()}] ${c.author} (${c.id}): ${c.content}`)
+        .map((c) => `[id=${c.id} ts=${new Date(c.createdAt).toISOString()}] ${c.author}: ${c.content}`)
         .join('\n')}`
     : '';
   return `Classify this message batch and, if relevant, propose a wiki update as strict JSON.
@@ -161,6 +162,10 @@ export async function generateProposal(ollama, { batch, contextMessages, wikiMat
         parsed.target_page = 'de/index.md';
       }
       parsed.target_page = normalizeTargetPage(parsed.target_page);
+      // Enforce ground truth for provenance: source_message_ids must be snowflake
+      // IDs from this batch. The model occasionally emits the timestamp instead
+      // of the id (happened on proposal #369), which broke later message lookups.
+      parsed.source_message_ids = sanitizeSourceMessageIds(batch, parsed.source_message_ids);
       // Propose anyway even if the path is not an existing page — flag it as
       // unaligned and make sure the proposed path follows the repo convention.
       parsed.aligned = knownPaths.includes(parsed.target_page);
@@ -185,6 +190,17 @@ export async function generateProposal(ollama, { batch, contextMessages, wikiMat
 /** Normalize common model mistakes: leading docs/, spaces/underscores, case. */
 function normalizeTargetPage(p) {
   return p.trim().replace(/^docs\//i, '').replace(/[\s_]+/g, '-').toLowerCase();
+}
+
+/**
+ * Keep only IDs that are real snowflakes of this batch; if the model returned
+ * none of them (e.g. only timestamps), fall back to the full batch so the row
+ * always has valid provenance.
+ */
+export function sanitizeSourceMessageIds(batch, ids) {
+  const batchIds = new Set(batch.map((m) => String(m.id)));
+  const valid = (Array.isArray(ids) ? ids : []).map(String).filter((id) => batchIds.has(id));
+  return valid.length ? valid : [...batchIds];
 }
 
 function extractJson(text) {

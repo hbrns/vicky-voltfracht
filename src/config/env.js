@@ -14,6 +14,14 @@ const envSchema = z.object({
     .string()
     .default('')
     .transform((s) => s.split(',').map((v) => v.trim()).filter(Boolean)),
+  // Channels whose content is roadmap/planning, not shipped facts. They are
+  // captured like direct wiki channels but flagged channel_kind='roadmap' so
+  // reviewers route them to references/roadmap.md instead of live pages.
+  // Default = the known 🗺️-entwicklungsplan channel; override via env.
+  ROADMAP_CHANNEL_IDS: z
+    .string()
+    .default('1554442576076079176')
+    .transform((s) => s.split(',').map((v) => v.trim()).filter(Boolean)),
   GAME_DEV_USER_ID: z.string().min(1, 'GAME_DEV_USER_ID is required'),
   GAME_DEV_USERNAME: z.string().default('sgio.app'),
   CONTEXT_MESSAGES_BEFORE: z.coerce.number().int().min(0).max(50).default(3),

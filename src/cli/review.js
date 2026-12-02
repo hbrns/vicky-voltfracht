@@ -2,23 +2,29 @@ import { loadConfig } from '../config/env.js';
 import { openDb } from '../storage/db.js';
 import { Repository } from '../storage/repository.js';
 import { pruneProposals } from '../storage/exporter.js';
+import { detectStatusHint } from '../discord/router.js';
 
 /**
  * Review CLI for wiki proposals. The SQLite row is the source of truth;
  * the exported .json files are the human-readable artifacts.
  *
  * Usage:
- *   npm run review -- list [--status open|applied|rejected]
+ *   npm run review -- list [--status open|applied|rejected] [--page <path>] [--channel <id>] [--roadmap]
  *   npm run review -- apply <id> [--note "..."]
  *   npm run review -- reject <id> [--note "..."]
  *   npm run review -- reopen <id>
+ *   npm run review -- annotate <id> --note "..."   # note only; status/reviewed_at untouched
+ *   npm run review -- backfill-meta               # fill provenance columns on pre-migration rows
  *   npm run review -- prune [--max-files 1000]
  */
 function parseArgs(argv) {
-  const args = { cmd: argv[0], status: null, id: null, note: null, maxFiles: 1000 };
+  const args = { cmd: argv[0], status: null, id: null, note: null, maxFiles: 1000, page: null, channel: null, roadmap: false };
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--status') args.status = argv[++i];
     else if (argv[i] === '--note') args.note = argv[++i];
+    else if (argv[i] === '--page') args.page = argv[++i];
+    else if (argv[i] === '--channel') args.channel = argv[++i];
+    else if (argv[i] === '--roadmap') args.roadmap = true;
     else if (argv[i] === '--max-files') args.maxFiles = Number(argv[++i]);
     else if (!args.id && /^\d+$/.test(argv[i])) args.id = Number(argv[i]);
     else throw new Error(`Unknown argument: ${argv[i]}`);
@@ -28,9 +34,12 @@ function parseArgs(argv) {
 
 function printRows(rows) {
   for (const r of rows) {
+    const tags = [r.channel_kind, r.status_hint].filter(Boolean).join('/');
     console.log(
       `#${r.id} [${r.status}] ${r.change_type} -> ${r.target_page} ` +
-        `(conf=${Number(r.confidence).toFixed(2)}, rel=${r.is_relevant ? 1 : 0}, aligned=${r.aligned ? 1 : 0}) ` +
+        `(conf=${Number(r.confidence).toFixed(2)}, rel=${r.is_relevant ? 1 : 0}, aligned=${r.aligned ? 1 : 0}` +
+        `${tags ? ', ' + tags : ''}${r.source_is_dev ? ', dev' : ''}${r.duplicate_of ? ', dup-of=#' + r.duplicate_of : ''}` +
+        `${r.section_mismatch ? ', section-mismatch' : ''}) ` +
         `${r.created_ts}${r.reviewed_at ? ' reviewed=' + r.reviewed_at : ''}`,
     );
   }
@@ -41,16 +50,38 @@ async function main() {
   const config = loadConfig();
   const args = parseArgs(process.argv.slice(2));
   if (!args.cmd) {
-    console.log('Usage: review list [--status S] | apply <id> [--note N] | reject <id> [--note N] | reopen <id> | prune [--max-files N]');
+    console.log('Usage: review list [--status S] [--page P] [--channel C] [--roadmap] | apply <id> [--note N] | reject <id> [--note N] | reopen <id> | annotate <id> --note N | backfill-meta | prune [--max-files N]');
     process.exit(0);
   }
   const db = openDb(config.SQLITE_PATH);
   const repo = new Repository(db);
 
   switch (args.cmd) {
-    case 'list':
-      printRows(repo.listProposals(args.status ?? undefined));
+    case 'list': {
+      let rows = repo.listProposals(args.status ?? undefined);
+      if (args.page) rows = rows.filter((r) => r.target_page === args.page);
+      if (args.channel) rows = rows.filter((r) => r.source_channel_id === args.channel);
+      if (args.roadmap) rows = rows.filter((r) => r.channel_kind === 'roadmap' || r.status_hint === 'roadmap');
+      printRows(rows);
       break;
+    }
+    case 'annotate': {
+      if (!args.id) throw new Error('annotate requires a numeric proposal id');
+      if (!args.note) throw new Error('annotate requires --note "..."');
+      const changed = repo.annotateProposal(args.id, args.note);
+      console.log(changed ? `#${args.id} note updated (status/reviewed_at untouched)` : `#${args.id} not found`);
+      break;
+    }
+    case 'backfill-meta': {
+      const n = repo.backfillProvenance({
+        roadmapIds: config.ROADMAP_CHANNEL_IDS,
+        directIds: config.DIRECT_WIKI_CHANNEL_IDS,
+        devFilteredIds: config.DEV_FILTERED_CHANNEL_IDS,
+        detectHint: detectStatusHint,
+      });
+      console.log(`backfilled provenance metadata on ${n} proposal(s)`);
+      break;
+    }
     case 'apply':
     case 'reject':
     case 'reopen': {

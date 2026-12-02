@@ -59,6 +59,14 @@ export function exportProposalJson(proposalsDir, proposal) {
     markdown_content: proposal.markdownContent,
     source_message_ids: proposal.sourceMessageIds,
     model: proposal.model ?? null,
+    source_channel_id: proposal.sourceChannelId ?? null,
+    channel_kind: proposal.channelKind ?? null,
+    status_hint: proposal.statusHint ?? null,
+    source_is_dev: proposal.sourceIsDev ? 1 : 0,
+    first_message_id: proposal.firstMessageId ?? null,
+    context_message_ids: proposal.contextMessageIds ?? [],
+    duplicate_of: proposal.duplicateOf ?? null,
+    section_mismatch: proposal.sectionMismatch ? 1 : 0,
     generated: new Date().toISOString(),
   };
   writeFileSync(abs, JSON.stringify(json, null, 2) + '\n', 'utf8');

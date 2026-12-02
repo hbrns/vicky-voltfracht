@@ -12,6 +12,18 @@ export class Router {
     this.config = config;
     this.direct = new Set(config.DIRECT_WIKI_CHANNEL_IDS);
     this.devFiltered = new Set(config.DEV_FILTERED_CHANNEL_IDS);
+    this.roadmap = new Set(config.ROADMAP_CHANNEL_IDS ?? []);
+  }
+
+  /**
+   * Classify a routing channel id: 'roadmap' | 'direct' | 'dev-filtered' | 'none'.
+   * Roadmap is checked first so a channel listed in both lists is treated as roadmap.
+   */
+  classifyChannel(channelId, isDev = false) {
+    if (channelId && this.roadmap.has(channelId)) return 'roadmap';
+    if (channelId && this.direct.has(channelId)) return 'direct';
+    if (channelId && this.devFiltered.has(channelId) && isDev) return 'dev-filtered';
+    return 'none';
   }
 
   /**
@@ -31,23 +43,24 @@ export class Router {
    * Rules (from .env): DIRECT_WIKI_CHANNELS capture all non-bot messages;
    * DEV_FILTERED_CHANNELS capture only GAME_DEV_USER_ID messages (those also
    * get enriched context downstream).
-   * @returns {{ capture: boolean, reason: string, isDev: boolean }}
+   * @returns {{ capture: boolean, reason: string, isDev: boolean, channelKind: string }}
    */
   route(message) {
     const channel = message.channel;
     const routingId = this.resolveChannelId(channel);
-    if (!routingId) return { capture: false, reason: 'no-channel', isDev: false };
-    if (message.author?.bot) return { capture: false, reason: 'bot-author', isDev: false };
+    if (!routingId) return { capture: false, reason: 'no-channel', isDev: false, channelKind: 'none' };
+    if (message.author?.bot) return { capture: false, reason: 'bot-author', isDev: false, channelKind: 'none' };
 
     const isDev = message.author?.id === this.config.GAME_DEV_USER_ID;
+    const channelKind = this.classifyChannel(routingId, isDev);
 
-    if (this.direct.has(routingId)) {
-      return { capture: true, reason: 'direct-channel', isDev };
+    if (channelKind === 'roadmap' || channelKind === 'direct') {
+      return { capture: true, reason: `${channelKind}-channel`, isDev, channelKind };
     }
-    if (this.devFiltered.has(routingId) && isDev) {
-      return { capture: true, reason: 'dev-in-filtered-channel', isDev: true };
+    if (channelKind === 'dev-filtered') {
+      return { capture: true, reason: 'dev-in-filtered-channel', isDev: true, channelKind };
     }
-    return { capture: false, reason: 'filtered-out', isDev };
+    return { capture: false, reason: 'filtered-out', isDev, channelKind };
   }
 
   /**
@@ -88,4 +101,19 @@ function formatContextMessage(m) {
     content: m.content ?? '',
     createdAt: m.createdTimestamp,
   };
+}
+
+/** Matches planning/roadmap phrasing in dev messages (de + en). */
+const ROADMAP_HINT_RE =
+  /\b(roadmap|entwicklungsplan|geplant|noch nicht umgesetzt|zielversion|später|spaeter|planned|not yet implemented)\b/i;
+
+/**
+ * Heuristic status hint for a proposal: 'roadmap' when the source channel is a
+ * roadmap channel or the batch text reads as planning (not shipped facts).
+ * @returns {'roadmap'|null}
+ */
+export function detectStatusHint(text, channelKind) {
+  if (channelKind === 'roadmap') return 'roadmap';
+  if (ROADMAP_HINT_RE.test(text ?? '')) return 'roadmap';
+  return null;
 }

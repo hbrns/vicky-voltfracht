@@ -73,6 +73,17 @@ function migrate(db) {
     "ALTER TABLE wiki_proposals ADD COLUMN status TEXT NOT NULL DEFAULT 'open'",
     'ALTER TABLE wiki_proposals ADD COLUMN reviewed_at TEXT',
     'ALTER TABLE wiki_proposals ADD COLUMN reviewer_note TEXT',
+    // provenance / routing metadata (added 2026-12-02): make the source channel
+    // queryable instead of buried in batch_key, and flag roadmap content so it
+    // can be routed to references/roadmap.md instead of live pages.
+    'ALTER TABLE wiki_proposals ADD COLUMN source_channel_id TEXT',
+    'ALTER TABLE wiki_proposals ADD COLUMN channel_kind TEXT', // direct | dev-filtered | roadmap
+    'ALTER TABLE wiki_proposals ADD COLUMN status_hint TEXT', // e.g. 'roadmap'
+    'ALTER TABLE wiki_proposals ADD COLUMN source_is_dev INTEGER',
+    'ALTER TABLE wiki_proposals ADD COLUMN first_message_id TEXT',
+    'ALTER TABLE wiki_proposals ADD COLUMN context_message_ids TEXT',
+    'ALTER TABLE wiki_proposals ADD COLUMN duplicate_of INTEGER',
+    'ALTER TABLE wiki_proposals ADD COLUMN section_mismatch INTEGER',
   ]) {
     try {
       db.exec(col);

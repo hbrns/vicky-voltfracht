@@ -27,16 +27,24 @@ export class Repository {
     this.insertProposal = db.prepare(`
       INSERT INTO wiki_proposals
         (batch_key, target_page, target_section, change_type, confidence, is_relevant,
-         summary, markdown_content, source_message_ids, model, exported_path, aligned, closest_pages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         summary, markdown_content, source_message_ids, model, exported_path, aligned, closest_pages,
+         source_channel_id, channel_kind, status_hint, source_is_dev, first_message_id,
+         context_message_ids, duplicate_of, section_mismatch)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.stmtMarkExported = db.prepare('UPDATE wiki_proposals SET exported_path = ? WHERE id = ?');
     this.stmtHasProposal = db.prepare('SELECT 1 FROM wiki_proposals WHERE batch_key = ? LIMIT 1');
     this.stmtSetStatus = db.prepare(
       "UPDATE wiki_proposals SET status = ?, reviewed_at = datetime('now'), reviewer_note = ? WHERE id = ?",
     );
+    // note-only update: never touches status or reviewed_at
+    this.stmtAnnotate = db.prepare('UPDATE wiki_proposals SET reviewer_note = ? WHERE id = ?');
+    // newest open proposal for the same page+section (NULL-safe via IS)
+    this.stmtFindOpenDuplicate = db.prepare(
+      "SELECT id FROM wiki_proposals WHERE status = 'open' AND target_page = ? AND target_section IS ? ORDER BY id DESC LIMIT 1",
+    );
     this.stmtListProposals = db.prepare(
-      'SELECT id, batch_key, target_page, change_type, confidence, is_relevant, aligned, status, reviewed_at, exported_path, created_ts FROM wiki_proposals ORDER BY id DESC',
+      'SELECT id, batch_key, target_page, target_section, change_type, confidence, is_relevant, aligned, status, reviewed_at, reviewer_note, exported_path, created_ts, source_channel_id, channel_kind, status_hint, source_is_dev, first_message_id, duplicate_of, section_mismatch FROM wiki_proposals ORDER BY id DESC',
     );
     this.stmtOpenPaths = db.prepare(
       "SELECT exported_path FROM wiki_proposals WHERE status = 'open' AND exported_path IS NOT NULL",
@@ -89,8 +97,65 @@ export class Repository {
       proposal.exportedPath ?? null,
       proposal.aligned === false ? 0 : 1,
       proposal.closestPages ? JSON.stringify(proposal.closestPages) : null,
+      proposal.sourceChannelId ?? null,
+      proposal.channelKind ?? null,
+      proposal.statusHint ?? null,
+      proposal.sourceIsDev ? 1 : 0,
+      proposal.firstMessageId ?? null,
+      proposal.contextMessageIds ? JSON.stringify(proposal.contextMessageIds) : null,
+      proposal.duplicateOf ?? null,
+      proposal.sectionMismatch ? 1 : 0,
     );
     return Number(info.lastInsertRowid);
+  }
+
+  /** Newest open proposal targeting the same page+section, or null. */
+  findOpenDuplicate(targetPage, targetSection) {
+    return this.stmtFindOpenDuplicate.get(targetPage, targetSection ?? null)?.id ?? null;
+  }
+
+  /** Update only the reviewer note; status and reviewed_at stay untouched. */
+  annotateProposal(id, note) {
+    const info = this.stmtAnnotate.run(note, id);
+    return info.changes > 0;
+  }
+
+  /**
+   * Backfill provenance columns (source_channel_id, first_message_id,
+   * channel_kind, source_is_dev, status_hint) for rows created before these
+   * columns existed. Channel is recovered from batch_key ("channelId:msgId");
+   * dev flag and roadmap hint come from the source message in raw_messages.
+   * @returns {number} rows updated
+   */
+  backfillProvenance({ roadmapIds = [], directIds = [], devFilteredIds = [], detectHint }) {
+    const rows = this.db
+      .prepare(
+        `SELECT id, batch_key, summary, markdown_content, source_channel_id, first_message_id, source_is_dev
+         FROM wiki_proposals
+         WHERE channel_kind IS NULL OR source_is_dev IS NULL OR status_hint IS NULL`,
+      )
+      .all();
+    const msgStmt = this.db.prepare('SELECT content, is_dev FROM raw_messages WHERE id = ?');
+    const upd = this.db.prepare(
+      'UPDATE wiki_proposals SET source_channel_id = ?, first_message_id = ?, channel_kind = ?, source_is_dev = ?, status_hint = ? WHERE id = ?',
+    );
+    let n = 0;
+    for (const r of rows) {
+      const sep = r.batch_key.indexOf(':');
+      const ch = sep > 0 ? r.batch_key.slice(0, sep) : r.source_channel_id;
+      const first = sep > 0 ? r.batch_key.slice(sep + 1) : r.first_message_id;
+      const msg = first ? msgStmt.get(first) : null;
+      const isDev = msg ? Number(msg.is_dev) : (r.source_is_dev ?? 0);
+      let kind = null;
+      if (ch && roadmapIds.includes(ch)) kind = 'roadmap';
+      else if (ch && directIds.includes(ch)) kind = 'direct';
+      else if (ch && devFilteredIds.includes(ch)) kind = 'dev-filtered';
+      const text = [msg?.content, r.summary, r.markdown_content].filter(Boolean).join('\n');
+      const hint = detectHint ? detectHint(text, kind) : kind === 'roadmap' ? 'roadmap' : null;
+      upd.run(ch, first, kind, isDev, hint, r.id);
+      n++;
+    }
+    return n;
   }
 
   markExported(id, exportedPath) {

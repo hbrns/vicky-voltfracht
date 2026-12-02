@@ -1,6 +1,6 @@
 import { loadConfig } from './config/env.js';
 import { createDiscordClient } from './discord/client.js';
-import { Router } from './discord/router.js';
+import { Router, detectStatusHint } from './discord/router.js';
 import { Batcher } from './discord/batcher.js';
 import { DocsIndex } from './wiki/docsIndex.js';
 import { OllamaClient } from './llm/ollamaClient.js';
@@ -59,6 +59,24 @@ async function main() {
         wikiMatches: fitted,
         knownPaths: docsIndex.listPaths(),
       });
+      // provenance + routing metadata so post-processing can query/filter
+      // without parsing batch_key, and roadmap content can be diverted to
+      // references/roadmap.md instead of live pages.
+      const sourceChannelId = batch[0].channelId;
+      const firstMessageId = String(batch[0].id);
+      const sourceIsDev = batch.some((m) => m.authorId === config.GAME_DEV_USER_ID);
+      const channelKind = router.classifyChannel(sourceChannelId, sourceIsDev);
+      const statusHint = detectStatusHint(batch.map((m) => m.content).join('\n'), channelKind);
+      // flag target_section values that do not exist as headings on the target page
+      let sectionMismatch = false;
+      if (proposal.target_section) {
+        const page = docsIndex.pages.find((p) => p.relPath === proposal.target_page);
+        if (page) {
+          const norm = (s) => s.toLowerCase().replace(/[^a-z0-9äöüß]+/gi, '');
+          sectionMismatch = !page.headings.some((h) => norm(h) === norm(proposal.target_section));
+        }
+      }
+      const duplicateOf = repo.findOpenDuplicate(proposal.target_page, proposal.target_section ?? null);
       const id = repo.saveProposal({
         batchKey,
         targetPage: proposal.target_page,
@@ -72,6 +90,14 @@ async function main() {
         model: config.OLLAMA_MODEL,
         aligned: proposal.aligned,
         closestPages: proposal.closest_pages,
+        sourceChannelId,
+        channelKind,
+        statusHint,
+        sourceIsDev,
+        firstMessageId,
+        contextMessageIds: contextMessages.map((c) => String(c.id)),
+        duplicateOf,
+        sectionMismatch,
       });
       let exportedPath = null;
       if (config.EXPORT_PROPOSAL_FILES) {
@@ -87,6 +113,14 @@ async function main() {
           model: config.OLLAMA_MODEL,
           aligned: proposal.aligned,
           closestPages: proposal.closest_pages,
+          sourceChannelId,
+          channelKind,
+          statusHint,
+          sourceIsDev,
+          firstMessageId,
+          contextMessageIds: contextMessages.map((c) => String(c.id)),
+          duplicateOf,
+          sectionMismatch,
         });
         repo.markExported(id, exportedPath);
       }
