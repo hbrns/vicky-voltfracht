@@ -1,6 +1,7 @@
+import { execSync } from 'node:child_process';
 import { loadConfig } from './config/env.js';
 import { createDiscordClient } from './discord/client.js';
-import { Router, detectStatusHint, resolveTargetPage } from './discord/router.js';
+import { Router, detectStatusHint, resolveTargetPage, needsMirror } from './discord/router.js';
 import { Batcher } from './discord/batcher.js';
 import { DocsIndex } from './wiki/docsIndex.js';
 import { OllamaClient } from './llm/ollamaClient.js';
@@ -17,6 +18,11 @@ import { exportProposalJson, pruneProposals } from './storage/exporter.js';
  */
 async function main() {
   const config = loadConfig();
+  // stamp the running code so journalctl shows which commit the unit runs
+  try {
+    const rev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    console.log(`[boot] code rev ${rev}`);
+  } catch { /* not a git checkout — ignore */ }
   const db = openDb(config.SQLITE_PATH);
   const repo = new Repository(db);
   const router = new Router(config);
@@ -106,6 +112,9 @@ async function main() {
         contextMessageIds: contextMessages.map((c) => String(c.id)),
         duplicateOf,
         sectionMismatch,
+        confidentialHits: proposal.confidential_hits?.length ? proposal.confidential_hits : null,
+        needsMirror: needsMirror(proposal.target_page, docsIndex.listPaths()),
+        contentOverlap: proposal.content_overlap ?? null,
       });
       let exportedPath = null;
       if (config.EXPORT_PROPOSAL_FILES) {
@@ -129,6 +138,7 @@ async function main() {
           contextMessageIds: contextMessages.map((c) => String(c.id)),
           duplicateOf,
           sectionMismatch,
+          needsMirror: needsMirror(proposal.target_page, docsIndex.listPaths()),
         });
         repo.markExported(id, exportedPath);
       }

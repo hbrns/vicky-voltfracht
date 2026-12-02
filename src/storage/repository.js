@@ -16,6 +16,14 @@ export class Repository {
         context_json = COALESCE(excluded.context_json, raw_messages.context_json)
     `);
     this.stmtGetMessage = db.prepare('SELECT * FROM raw_messages WHERE id = ?');
+    this.stmtContextBefore = db.prepare(`
+      SELECT id, author_username, content, created_at
+      FROM raw_messages
+      WHERE channel_id = ? AND COALESCE(thread_id, '') = COALESCE(?, '')
+        AND created_at < ?
+      ORDER BY created_at DESC, id DESC
+      LIMIT ?
+    `);
     this.stmtGetCheckpoint = db.prepare('SELECT last_message_id FROM backfill_checkpoints WHERE channel_id = ?');
     this.stmtSetCheckpoint = db.prepare(`
       INSERT INTO backfill_checkpoints (channel_id, last_message_id, updated_ts)
@@ -29,8 +37,9 @@ export class Repository {
         (batch_key, target_page, target_section, change_type, confidence, is_relevant,
          summary, markdown_content, source_message_ids, model, exported_path, aligned, closest_pages,
          source_channel_id, channel_kind, status_hint, source_is_dev, first_message_id,
-         context_message_ids, duplicate_of, section_mismatch)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         context_message_ids, duplicate_of, section_mismatch,
+         confidential_hits, needs_mirror, content_overlap)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.stmtMarkExported = db.prepare('UPDATE wiki_proposals SET exported_path = ? WHERE id = ?');
     this.stmtHasProposal = db.prepare('SELECT 1 FROM wiki_proposals WHERE batch_key = ? LIMIT 1');
@@ -39,12 +48,16 @@ export class Repository {
     );
     // note-only update: never touches status or reviewed_at
     this.stmtAnnotate = db.prepare('UPDATE wiki_proposals SET reviewer_note = ? WHERE id = ?');
-    // newest open proposal for the same page+section (NULL-safe via IS)
+    // OLDEST open proposal for the same page+section (root of the duplicate
+    // chain, NULL-safe via IS) so duplicate_of never chains
     this.stmtFindOpenDuplicate = db.prepare(
-      "SELECT id FROM wiki_proposals WHERE status = 'open' AND target_page = ? AND target_section IS ? ORDER BY id DESC LIMIT 1",
+      "SELECT id FROM wiki_proposals WHERE status = 'open' AND target_page = ? AND target_section IS ? ORDER BY id ASC LIMIT 1",
+    );
+    this.stmtRetarget = db.prepare(
+      'UPDATE wiki_proposals SET target_page = ?, target_section = NULL, aligned = ? WHERE id = ?',
     );
     this.stmtListProposals = db.prepare(
-      'SELECT id, batch_key, target_page, target_section, change_type, confidence, is_relevant, aligned, status, reviewed_at, reviewer_note, exported_path, created_ts, source_channel_id, channel_kind, status_hint, source_is_dev, first_message_id, duplicate_of, section_mismatch FROM wiki_proposals ORDER BY id DESC',
+      'SELECT id, batch_key, target_page, target_section, change_type, confidence, is_relevant, aligned, status, reviewed_at, reviewer_note, exported_path, created_ts, source_channel_id, channel_kind, status_hint, source_is_dev, first_message_id, duplicate_of, section_mismatch, confidential_hits, needs_mirror, content_overlap FROM wiki_proposals ORDER BY id DESC',
     );
     this.stmtOpenPaths = db.prepare(
       "SELECT exported_path FROM wiki_proposals WHERE status = 'open' AND exported_path IS NOT NULL",
@@ -72,6 +85,21 @@ export class Repository {
 
   getCheckpoint(channelId) {
     return this.stmtGetCheckpoint.get(channelId)?.last_message_id ?? null;
+  }
+
+  /**
+   * Up to `limit` captured messages preceding a batch in the same channel/thread,
+   * oldest first — the offline equivalent of Router.fetchContext() for backfilled
+   * batches. Shaped like formatContextMessage() so it drops into buildUserPrompt.
+   */
+  contextBefore({ channelId, threadId, beforeCreatedAt, limit }) {
+    const rows = this.stmtContextBefore.all(channelId, threadId ?? null, beforeCreatedAt, limit);
+    return rows.reverse().map((r) => ({
+      id: String(r.id),
+      author: r.author_username ?? 'unknown',
+      content: r.content ?? '',
+      createdAt: r.created_at,
+    }));
   }
 
   setCheckpoint(channelId, lastMessageId) {
@@ -105,11 +133,23 @@ export class Repository {
       proposal.contextMessageIds ? JSON.stringify(proposal.contextMessageIds) : null,
       proposal.duplicateOf ?? null,
       proposal.sectionMismatch ? 1 : 0,
+      proposal.confidentialHits ? JSON.stringify(proposal.confidentialHits) : null,
+      proposal.needsMirror ? 1 : 0,
+      proposal.contentOverlap ?? null,
     );
     return Number(info.lastInsertRowid);
   }
 
-  /** Newest open proposal targeting the same page+section, or null. */
+  /**
+   * Retarget an open proposal (used for roadmap diversion of pre-fix rows):
+   * sets target_page, clears target_section, recomputes aligned.
+   */
+  retargetProposal(id, targetPage, aligned) {
+    const info = this.stmtRetarget.run(targetPage, aligned ? 1 : 0, id);
+    return info.changes > 0;
+  }
+
+  /** Oldest open proposal targeting the same page+section, or null. */
   findOpenDuplicate(targetPage, targetSection) {
     return this.stmtFindOpenDuplicate.get(targetPage, targetSection ?? null)?.id ?? null;
   }

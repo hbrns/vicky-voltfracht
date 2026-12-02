@@ -1,4 +1,24 @@
 import { z } from 'zod';
+import { sanitizeProposal } from './confidentialTerms.js';
+
+/**
+ * Word 5-gram Jaccard similarity between two texts — used to flag proposals
+ * whose markdown_content largely duplicates the closest existing page excerpt.
+ */
+export function contentOverlap(a, b) {
+  const grams = (s) => {
+    const words = String(s ?? '').toLowerCase().split(/[^a-z0-9äöüß]+/i).filter(Boolean);
+    const g = new Set();
+    for (let i = 0; i + 5 <= words.length; i++) g.add(words.slice(i, i + 5).join(' '));
+    return g;
+  };
+  const A = grams(a);
+  const B = grams(b);
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const g of A) if (B.has(g)) inter++;
+  return inter / (A.size + B.size - inter);
+}
 
 /**
  * Zod schema mirroring the strict JSON Schema passed to Ollama's `format`
@@ -176,6 +196,10 @@ export async function generateProposal(ollama, { batch, contextMessages, wikiMat
       // attach the locally computed closest existing pages so reviewers can
       // decide "merge into existing page" vs. "create the proposed new page"
       parsed.closest_pages = wikiMatches.map((m) => ({ path: m.relPath, title: m.title, score: m.score }));
+      // redact anything that must never reach the public wiki, and record hits
+      parsed.confidential_hits = sanitizeProposal(parsed);
+      // flag likely duplicates of the closest existing page (reviewers decide)
+      parsed.content_overlap = contentOverlap(parsed.markdown_content, wikiMatches[0]?.excerpt ?? '');
       return parsed;
     } catch (err) {
       lastError = err;

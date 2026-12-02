@@ -136,3 +136,14 @@ export function resolveTargetPage(targetPage, { channelKind, statusHint, text })
   else lang = GERMAN_RE.test(text ?? '') ? 'de' : 'en';
   return ROADMAP_PAGES[lang];
 }
+
+/**
+ * True when targetPage is a de/ or en/ page whose counterpart in the other
+ * language tree exists — reviewers must mirror the change in both trees.
+ */
+export function needsMirror(targetPage, knownPaths) {
+  const m = /^(de|en)\/(.+)$/.exec(targetPage ?? '');
+  if (!m) return false;
+  const other = (m[1] === 'de' ? 'en' : 'de') + '/' + m[2];
+  return knownPaths.includes(other);
+}

@@ -1,12 +1,14 @@
+import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config/env.js';
 import { openDb } from '../storage/db.js';
 import { Repository } from '../storage/repository.js';
-import { Router, detectStatusHint, resolveTargetPage } from '../discord/router.js';
+import { Router, detectStatusHint, resolveTargetPage, needsMirror } from '../discord/router.js';
 import { Batcher } from '../discord/batcher.js';
 import { DocsIndex } from '../wiki/docsIndex.js';
 import { OllamaClient } from '../llm/ollamaClient.js';
 import { SequentialQueue } from '../llm/queue.js';
 import { generateProposal } from '../llm/proposalGenerator.js';
+import { exportProposalJson } from '../storage/exporter.js';
 
 /**
  * Propose wiki updates for ingested raw_messages that no proposal covers yet
@@ -15,7 +17,7 @@ import { generateProposal } from '../llm/proposalGenerator.js';
  *
  * Usage: npm run propose-backlog -- [--limit N] [--channel <channelId>] [--since <ISO date>] [--dry-run]
  */
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = { limit: 200, channel: null, since: null, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--limit') args.limit = Number(argv[++i]);
@@ -110,18 +112,29 @@ async function main() {
     queue.enqueue(async () => {
       try {
         const text = batch.map((m) => m.content).join('\n');
-        const wikiMatches = docsIndex.match(text, 5);
-        const { wikiMatches: fitted } = batcher.fitBudget(batch, wikiMatches);
-        const proposal = await generateProposal(ollama, {
-          batch,
-          contextMessages: [],
-          wikiMatches: fitted,
-          knownPaths: docsIndex.listPaths(),
-        });
         const sourceChannelId = batch[0].channelId;
         const firstMessageId = String(batch[0].id);
         const sourceIsDev = batch.some((m) => m.authorId === config.GAME_DEV_USER_ID);
         const channelKind = router.classifyChannel(sourceChannelId, sourceIsDev);
+        // same context enrichment as the live listener: preceding captured
+        // messages for dev-filtered batches (offline equivalent of fetchContext)
+        const contextMessages =
+          channelKind === 'dev-filtered'
+            ? repo.contextBefore({
+                channelId: sourceChannelId,
+                threadId: batch[0].threadId,
+                beforeCreatedAt: batch[0].createdAt,
+                limit: config.CONTEXT_MESSAGES_BEFORE,
+              })
+            : [];
+        const wikiMatches = docsIndex.match(text, 5);
+        const { wikiMatches: fitted } = batcher.fitBudget(batch, wikiMatches);
+        const proposal = await generateProposal(ollama, {
+          batch,
+          contextMessages,
+          wikiMatches: fitted,
+          knownPaths: docsIndex.listPaths(),
+        });
         const statusHint = detectStatusHint(text, channelKind);
         // roadmap/planning content is diverted to references/roadmap.md, never live pages
         const divertedPage = resolveTargetPage(proposal.target_page, { channelKind, statusHint, text });
@@ -156,13 +169,39 @@ async function main() {
           statusHint,
           sourceIsDev,
           firstMessageId,
-          contextMessageIds: [],
+          contextMessageIds: contextMessages.map((c) => String(c.id)),
           duplicateOf,
           sectionMismatch,
+          confidentialHits: proposal.confidential_hits?.length ? proposal.confidential_hits : null,
+          needsMirror: needsMirror(proposal.target_page, docsIndex.listPaths()),
+          contentOverlap: proposal.content_overlap ?? null,
         });
+        // same JSON artifact export as the live listener (when enabled)
+        let exportedPath = null;
+        if (config.EXPORT_PROPOSAL_FILES) {
+          exportedPath = exportProposalJson(config.PROPOSALS_DIR, {
+            ...proposal,
+            batchKey,
+            isRelevant: proposal.is_relevant,
+            model: config.OLLAMA_MODEL,
+            sourceChannelId,
+            channelKind,
+            statusHint,
+            sourceIsDev,
+            firstMessageId,
+            contextMessageIds: contextMessages.map((c) => String(c.id)),
+            duplicateOf,
+            sectionMismatch,
+            needsMirror: needsMirror(proposal.target_page, docsIndex.listPaths()),
+          });
+          repo.markExported(id, exportedPath);
+        }
         console.log(
           `[proposal #${id}] ${proposal.change_type} -> ${proposal.target_page} ` +
-            `(relevant=${proposal.is_relevant}, conf=${proposal.confidence.toFixed(2)}, kind=${channelKind}${statusHint ? '/' + statusHint : ''})`,
+            `(relevant=${proposal.is_relevant}, conf=${proposal.confidence.toFixed(2)}, kind=${channelKind}${statusHint ? '/' + statusHint : ''})` +
+            `${proposal.confidential_hits?.length ? ', REDACTED:' + proposal.confidential_hits.join(',') : ''}` +
+            `${proposal.content_overlap >= 0.6 ? `, overlap=${proposal.content_overlap.toFixed(2)}` : ''}` +
+            (exportedPath ? ' -> ' + exportedPath : ''),
         );
       } catch (err) {
         console.error(`[proposal error] batch ${batchKey}: ${err.message}`);
@@ -175,7 +214,11 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
-  console.error('Propose-backlog error:', err.message);
-  process.exit(1);
-});
+// only run when executed directly, so tests can import parseArgs
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  main().catch((err) => {
+    console.error('Propose-backlog error:', err.message);
+    process.exit(1);
+  });
+}

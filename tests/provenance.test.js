@@ -126,3 +126,33 @@ test('backfillProvenance recovers channel from batch_key and flags roadmap', () 
   db.close();
   try { unlinkSync(tmp); } catch {}
 });
+
+test('repository: contextBefore returns preceding captured messages, oldest-first, per channel/thread', () => {
+  const tmp = `/tmp/vicky-test-${process.pid}-${Date.now()}.db`;
+  const db = openDb(tmp);
+  const repo = new Repository(db);
+  const base = 1700000000000;
+  const msg = (id, channelId, threadId, createdAt, content, username = 'alice') => ({
+    id, channelId, threadId, guildId: 'g', authorId: 'u-' + username, authorUsername: username,
+    content, createdAt, editedAt: null, isBot: false, isDev: username === 'dev1',
+    contextJson: null, ingestedVia: 'live',
+  });
+  repo.saveMessage(msg('100', '222', null, base, 'frage eins'));
+  repo.saveMessage(msg('101', '222', null, base + 1000, 'antwort', 'dev1'));
+  repo.saveMessage(msg('102', '222', 'thr1', base + 1500, 'thread-frage'));
+  repo.saveMessage(msg('103', '999', null, base + 2000, 'anderer channel'));
+  repo.saveMessage(msg('104', '222', null, base + 3000, 'batch-start'));
+
+  const ctx = repo.contextBefore({ channelId: '222', threadId: null, beforeCreatedAt: base + 3000, limit: 3 });
+  assert.deepEqual(ctx.map((c) => c.id), ['100', '101']); // oldest-first, other channel/thread excluded
+  assert.equal(ctx[1].author, 'dev1');
+  assert.equal(ctx[1].createdAt, base + 1000);
+
+  const threadCtx = repo.contextBefore({ channelId: '222', threadId: 'thr1', beforeCreatedAt: base + 3000, limit: 3 });
+  assert.deepEqual(threadCtx.map((c) => c.id), ['102']);
+
+  const limited = repo.contextBefore({ channelId: '222', threadId: null, beforeCreatedAt: base + 3000, limit: 1 });
+  assert.deepEqual(limited.map((c) => c.id), ['101']); // only the newest preceding message
+  db.close();
+  unlinkSync(tmp);
+});

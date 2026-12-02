@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { loadConfig } from '../config/env.js';
 import { OllamaClient } from './ollamaClient.js';
@@ -11,6 +12,14 @@ import { OllamaClient } from './ollamaClient.js';
 async function main() {
   const config = loadConfig();
   const checks = [];
+
+  // which code is this? compare with the [boot] line in journalctl of the unit
+  try {
+    const rev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    checks.push([`code rev ${rev}`, true]);
+  } catch {
+    checks.push(['git rev available', false]);
+  }
 
   const ollama = new OllamaClient({
     baseUrl: config.OLLAMA_BASE_URL,

@@ -1,6 +1,23 @@
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+
+// The interactive PATH `node` can be a bundled binary whose libstdc++ lacks
+// GLIBCXX_3.4.29; better-sqlite3 then fails at require time. Fail with a clear
+// hint instead of a raw ERR_DLOPEN_FAILED (see the vicky-bot skill).
+const require = createRequire(import.meta.url);
+let Database;
+try {
+  Database = require('better-sqlite3');
+} catch (err) {
+  if (err?.code === 'ERR_DLOPEN_FAILED' || /GLIBCXX|CXXABI/.test(err?.message ?? '')) {
+    throw new Error(
+      'better-sqlite3 failed to load: wrong node binary or LD_LIBRARY_PATH. ' +
+        'Use a current Node.js (e.g. via nvm) and unset LD_LIBRARY_PATH. Cause: ' + err.message,
+    );
+  }
+  throw err;
+}
 
 /**
  * Open (and create if needed) the SQLite database in WAL mode.
@@ -84,6 +101,11 @@ function migrate(db) {
     'ALTER TABLE wiki_proposals ADD COLUMN context_message_ids TEXT',
     'ALTER TABLE wiki_proposals ADD COLUMN duplicate_of INTEGER',
     'ALTER TABLE wiki_proposals ADD COLUMN section_mismatch INTEGER',
+    // confidentiality + review ergonomics: terms redacted from proposal text,
+    // de/en mirror flag, and content-overlap score vs the closest page excerpt
+    'ALTER TABLE wiki_proposals ADD COLUMN confidential_hits TEXT',
+    'ALTER TABLE wiki_proposals ADD COLUMN needs_mirror INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE wiki_proposals ADD COLUMN content_overlap REAL',
   ]) {
     try {
       db.exec(col);
