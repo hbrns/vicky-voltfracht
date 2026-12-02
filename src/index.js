@@ -1,6 +1,6 @@
 import { loadConfig } from './config/env.js';
 import { createDiscordClient } from './discord/client.js';
-import { Router, detectStatusHint } from './discord/router.js';
+import { Router, detectStatusHint, resolveTargetPage } from './discord/router.js';
 import { Batcher } from './discord/batcher.js';
 import { DocsIndex } from './wiki/docsIndex.js';
 import { OllamaClient } from './llm/ollamaClient.js';
@@ -66,7 +66,15 @@ async function main() {
       const firstMessageId = String(batch[0].id);
       const sourceIsDev = batch.some((m) => m.authorId === config.GAME_DEV_USER_ID);
       const channelKind = router.classifyChannel(sourceChannelId, sourceIsDev);
-      const statusHint = detectStatusHint(batch.map((m) => m.content).join('\n'), channelKind);
+      const batchText = batch.map((m) => m.content).join('\n');
+      const statusHint = detectStatusHint(batchText, channelKind);
+      // roadmap/planning content is diverted to references/roadmap.md, never live pages
+      const divertedPage = resolveTargetPage(proposal.target_page, { channelKind, statusHint, text: batchText });
+      if (divertedPage !== proposal.target_page) {
+        proposal.target_page = divertedPage;
+        proposal.target_section = null;
+        proposal.aligned = docsIndex.listPaths().includes(divertedPage);
+      }
       // flag target_section values that do not exist as headings on the target page
       let sectionMismatch = false;
       if (proposal.target_section) {

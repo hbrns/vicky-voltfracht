@@ -117,3 +117,22 @@ export function detectStatusHint(text, channelKind) {
   if (ROADMAP_HINT_RE.test(text ?? '')) return 'roadmap';
   return null;
 }
+
+const ROADMAP_PAGES = { de: 'de/references/roadmap.md', en: 'en/references/roadmap.md' };
+const GERMAN_RE = /\b(der|die|das|und|nicht|ist|mit|für|fuer|noch|bereits|version|wir|ich)\b/i;
+
+/**
+ * Roadmap/planning content must never land on live wiki pages: divert the
+ * target to references/roadmap.md in the matching language tree. The language
+ * comes from the current target_page prefix, falling back to a German keyword
+ * heuristic on the batch text (the roadmap channel is German).
+ * @returns the target page to persist
+ */
+export function resolveTargetPage(targetPage, { channelKind, statusHint, text }) {
+  if (channelKind !== 'roadmap' && statusHint !== 'roadmap') return targetPage;
+  let lang = null;
+  if (/^en\//i.test(targetPage)) lang = 'en';
+  else if (/^de\//i.test(targetPage)) lang = 'de';
+  else lang = GERMAN_RE.test(text ?? '') ? 'de' : 'en';
+  return ROADMAP_PAGES[lang];
+}

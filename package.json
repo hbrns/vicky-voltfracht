@@ -11,6 +11,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "backfill": "node src/cli/backfill.js",
+    "propose-backlog": "node src/cli/proposeBacklog.js",
     "healthcheck": "node src/llm/healthcheck.js",
     "review": "node src/cli/review.js",
     "test": "node --test tests/"
